@@ -1,0 +1,8 @@
+bin/
+obj/
+/packages/
+riderModule.iml
+/_ReSharper.Caches/
+# Server-only local secrets and quota state
+**/appsettings.Local.json
+AquaPulse.Server/App_Data/

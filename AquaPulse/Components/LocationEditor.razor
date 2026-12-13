@@ -1,0 +1,65 @@
+@using System.Globalization
+
+<section class="location-editor" aria-labelledby="location-editor-heading">
+    <h2 id="location-editor-heading">Edit @DefaultLocation.Name location</h2>
+    <p class="location-editor__hint">Choose your fishing spot. Weather and ocean conditions use these coordinates; tides keep the Funchal reference.</p>
+    <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+        <fieldset disabled="@Busy">
+            <label for="location-name">Location name</label>
+            <input id="location-name" type="text" maxlength="80" autocomplete="off" @bind="_name" />
+            <div class="location-editor__coordinates">
+                <div>
+                    <label for="location-latitude">Latitude</label>
+                    <input id="location-latitude" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" @bind="_latitude" />
+                </div>
+                <div>
+                    <label for="location-longitude">Longitude</label>
+                    <input id="location-longitude" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" @bind="_longitude" />
+                </div>
+            </div>
+            <p class="location-editor__hint">Paste decimal coordinates from a map, e.g. 32.6669 and -16.9241.</p>
+            @if (_error is not null)
+            {
+                <p class="location-editor__error" role="alert">@_error</p>
+            }
+            <div class="location-editor__actions">
+                <button type="submit" class="location-editor__save">@(Busy ? "Saving…" : "Save location")</button>
+                <button type="button" @onclick="ResetAsync">Reset to city default</button>
+                <button type="button" @onclick="() => OnCancel.InvokeAsync()">Cancel</button>
+            </div>
+        </fieldset>
+    </form>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Location Location { get; set; } = new();
+    [Parameter, EditorRequired] public Location DefaultLocation { get; set; } = new();
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<Location> OnSave { get; set; }
+    [Parameter] public EventCallback<string> OnReset { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private string _name = "";
+    private string _latitude = "";
+    private string _longitude = "";
+    private string? _editingId;
+    private string? _error;
+
+    protected override void OnParametersSet()
+    {
+        if (_editingId == Location.Id) return;
+        _editingId = Location.Id;
+        _name = Location.Name;
+        _latitude = Location.Latitude.ToString("R", CultureInfo.InvariantCulture);
+        _longitude = Location.Longitude.ToString("R", CultureInfo.InvariantCulture);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (Busy) return;
+        if (!LocationPreferences.TryCreate(Location.Id, _name, _latitude, _longitude, out var location, out _error)) return;
+        await OnSave.InvokeAsync(location);
+    }
+
+    private Task ResetAsync() => Busy ? Task.CompletedTask : OnReset.InvokeAsync(Location.Id);
+}

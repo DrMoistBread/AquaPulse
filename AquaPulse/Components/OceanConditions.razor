@@ -1,0 +1,69 @@
+@using global::WeatherApp.Services
+
+        <div class="ocean-card">
+            <p class="section-label">Ocean right now</p>
+            @if (Marine is not null)
+            {
+            <div class="ocean-stats">
+                <div class="stat-pill">
+                    <div class="stat-pill__value">@ReadingDisplay.Number(Marine.Current.SeaSurfaceTemperature, "0.0")°</div>
+                    <div class="stat-pill__label">Water temp</div>
+                </div>
+                <div class="stat-pill" style="display:flex; align-items:center; gap:10px;">
+                    <MoonIcon Phase="MoonPhase" Size="34"/>
+                    <div>
+                        <div class="stat-pill__value"
+                             style="font-size:1rem;">@MoonPhaseCalculator.GetName(MoonPhase)</div>
+                    </div>
+                </div>
+            </div>
+            <div class="ocean-stats" style="margin-top:10px;">
+                <div class="stat-pill">
+                    <div class="stat-pill__value" style="font-size:1.1rem;">
+                        @ReadingDisplay.Number(Marine.Current.SwellHeight, "0.0")m
+                    </div>
+                    <div class="stat-pill__label">
+                        Swell · @ReadingDisplay.Number(Marine.Current.SwellPeriod, "0")s @DirectionToCompass(Marine.Current.SwellDirection) @WindArrow(Marine.Current.SwellDirection)
+                    </div>
+                </div>
+                <div class="stat-pill">
+                    <div class="stat-pill__value" style="font-size:1.1rem;">
+                        @ReadingDisplay.Number(Marine.Current.WindWaveHeight, "0.0")m
+                    </div>
+                    <div class="stat-pill__label">
+                        Wind waves · @ReadingDisplay.Number(Marine.Current.WindWavePeriod, "0")s @DirectionToCompass(Marine.Current.WindWaveDirection) @WindArrow(Marine.Current.WindWaveDirection)
+                    </div>
+                </div>
+            </div>
+            <div class="stat-pill" style="margin-top:8px;">
+                <div class="stat-pill__value" style="font-size:1.1rem;">
+                    @ReadingDisplay.Number(Marine.Current.OceanCurrentVelocity / 1.852, "0.0") kn
+                </div>
+                <div class="stat-pill__label">
+                    Current · @DirectionToCompass(Marine.Current.OceanCurrentDirection) @WindArrow(Marine.Current.OceanCurrentDirection) <span style="opacity:0.6;">(estimate)</span>
+                </div>
+            </div>
+            }
+            else
+            {
+                <p>Ocean conditions unavailable.</p>
+            }
+            <p class="tide-heading">Today's tide</p>
+            @if (TidesByDay.TryGetValue(MadeiraTime.Now.Date, out var todayTides) && todayTides.Count > 0)
+            {
+                <TideChart Tides="todayTides"/>
+            }
+            else
+            {
+                <p style="color:var(--seafoam); font-size:0.85rem;"><em>Tide data unavailable.</em></p>
+            }
+        </div>
+
+
+@code {
+    [Parameter] public MarineResponse? Marine { get; set; }
+    [Parameter] public double MoonPhase { get; set; }
+    [Parameter] public Dictionary<DateTime, List<TideEvent>> TidesByDay { get; set; } = new();
+    private static string DirectionToCompass(double? value) => ReadingDisplay.Compass(value);
+    private static MarkupString WindArrow(double? value) => ConditionIcons.WindArrow(value);
+}

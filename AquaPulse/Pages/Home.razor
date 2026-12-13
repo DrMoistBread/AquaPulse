@@ -1,0 +1,447 @@
+@page "/"
+@using global::WeatherApp.Services
+@implements IDisposable
+@using System.Globalization
+@inject WeatherService WeatherService
+@inject LocationPreferences LocationSettings
+
+
+<nav class="location-nav">
+    <div class="location-nav__inner">
+
+        @for (int i = 0; i < Locations.Count; i++)
+        {
+            var idx = i;
+            <button class="loc-pill @(idx == _selectedLocation ? "active" : "")" disabled="@(!_locationsReady)" @onclick ="() => SelectLocation(idx)">
+            @Locations[idx].Name
+            </button>
+        }
+
+    </div>
+</nav>
+
+<div class="app-shell">
+    <div class="topbar">
+        <span class="topbar__place">@Locations[_selectedLocation].Name</span>
+        <span class="topbar__date">@MadeiraTime.Now.ToString("ddd, d MMM")</span>
+    </div>
+    <div class="location-controls">
+        <span>@CoordinateText(Locations[_selectedLocation])</span>
+        <button type="button" class="loc-pill" disabled="@(!_locationsReady || _savingLocation)"
+            aria-expanded="@(_editingLocation is not null)" @onclick="OpenLocationEditor">Edit location</button>
+    </div>
+    @if (_locationMessage is not null)
+    {
+        <p class="location-message" role="status">@_locationMessage</p>
+    }
+    @if (_editingLocation is not null)
+    {
+        var editing = Locations[_editingLocation.Value];
+        <LocationEditor @key="editing.Id" Location="editing" DefaultLocation="DefaultFor(editing.Id)"
+            Busy="_savingLocation" OnSave="SaveLocationAsync" OnReset="ResetLocationAsync" OnCancel="CloseLocationEditor" />
+    }
+    @if (_weather is not null)
+    {
+
+        <div class="hero-card">
+            <div style="display:flex; align-items:center; justify-content:center; gap:10px;">
+                <WeatherIcon Code="_weather.Current.WeatherCode" PrecipitationMm="_weather.Current.Precipitation" Size="44" />
+                <div class="hero-card__temp">@ReadingDisplay.Number(_weather.Current.Temperature, "0")°</div>
+            </div>
+            <div class="hero-card__range">
+                ↑@ReadingDisplay.Number(_weather.Daily.TempMax[0], "0")° ↓@ReadingDisplay.Number(_weather.Daily.TempMin[0], "0")°
+            </div>
+            <div class="hero-card__meta">
+                @WeatherCodeHelper.GetLabel(_weather.Current.WeatherCode) · @ReadingDisplay.Number(_weather.Daily.PrecipitationProbabilityMax[0], "0")% rain chance
+            </div>
+            <div class="hero-card__chips">
+                <span class="chip">💨 @DirectionToCompass(_weather.Current.WindDirection) @WindArrow(_weather.Current.WindDirection) @ReadingDisplay.Number(_weather.Current.WindSpeed) (@ReadingDisplay.Number(_weather.Current.WindGusts)) kn</span>
+                <span class="chip">💧 @ReadingDisplay.Number(_weather.Current.Precipitation) mm</span>
+                <span class="chip">🌅 @FormatTime(_weather.Daily.Sunrise[0])</span>
+                <span class="chip">🌇 @FormatTime(_weather.Daily.Sunset[0])</span>
+            </div>
+
+            @{
+                var (currentUv, currentVis) = WeatherService.GetCurrentHourlyReadings(_weather);
+            }
+            <div class="hero-card__chips" style="margin-top:8px;">
+                @if (currentUv.HasValue)
+                {
+                    <span class="chip" style="background:@UvIndexHelper.GetColorVar(currentUv.Value);">
+                        ☀️ UV @currentUv.Value.ToString("0") · @UvIndexHelper.GetLabel(currentUv.Value)
+                    </span>
+                }
+                @if (currentVis.HasValue)
+                {
+                    <span class="chip">👁 @currentVis.Value.ToString("0.0")km · @VisibilityHelper.GetLabel(currentVis.Value)</span>
+                }
+            </div>
+
+        </div>
+
+        <div class="wave-divider">
+            <svg viewBox="0 0 400 40" preserveAspectRatio="none">
+                <path d="M0,20 C100,45 300,-5 400,20 L400,40 L0,40 Z" fill="var(--sea-deep)"/>
+            </svg>
+        </div>
+
+    }
+    <OceanConditions Marine="_marine" MoonPhase="_currentMoonPhase" TidesByDay="_tidesByDay" />
+    @if (_weather is not null)
+    {
+        var marineDay = _marine?.Daily.Time.IndexOf(_weather.Daily.Time[_selectedDay]) ?? -1;
+        var swellM = marineDay >= 0 ? _marine!.Daily.SwellHeightMax[marineDay] : null;
+        var windWaveM = marineDay >= 0 ? _marine!.Daily.WindWaveHeightMax[marineDay] : null;
+        var windKn = _weather.Daily.WindSpeedMax[_selectedDay];
+        var precipMm = _weather.Daily.PrecipitationSum[_selectedDay];
+        var isToday = DateTime.ParseExact(_weather.Daily.Time[_selectedDay], "yyyy-MM-dd", CultureInfo.InvariantCulture).Date == MadeiraTime.Now.Date;
+
+        double? currentKn = isToday ? _marine?.Current.OceanCurrentVelocity / 1.852 : null;
+        var allTides = _tidesByDay.Values.SelectMany(x => x).ToList();
+
+        var selDate = DateTime.ParseExact(_weather.Daily.Time[_selectedDay], "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var selMoon = MoonPhaseCalculator.GetPhase(selDate);
+
+        var spearScore = StaleFor(_weatherResult, selDate) || StaleFor(_marineResult, selDate) ? ScoreCalculator.Unknown : ScoreCalculator.Spearfishing(windKn, swellM, windWaveM, precipMm, currentKn);
+        var fishScore = StaleFor(_weatherResult, selDate) || StaleFor(_marineResult, selDate) ? ScoreCalculator.Unknown : ScoreCalculator.Fishing(windKn, swellM, windWaveM, selMoon, precipMm, isToday ? MadeiraTime.Now : null, isToday && !_tideResult.IsStale ? allTides : null);
+
+        <div class="score-card">
+            <p class="section-label" style="color:var(--sea-mid);">Conditions — @selDate.ToString("dddd")</p>
+            <div class="score-row">
+            <div class="score-badge" style="background:@fishScore.ColorVar;">
+            <div class="score-badge__num">@(fishScore.Label == "Unavailable" ? "—" : fishScore.Score.ToString())</div>
+            <div class="score-badge__label">Fishing<br />@fishScore.Label</div>
+            </div>
+            <div class="score-badge" style="background:@spearScore.ColorVar;">
+            <div class="score-badge__num">@(spearScore.Label == "Unavailable" ? "—" : spearScore.Score.ToString())</div>
+            <div class="score-badge__label">Spearfishing<br />@spearScore.Label</div>
+            </div>
+            </div>
+            <p style="font-size:0.72rem; color:var(--text-muted); margin-top:10px;">
+                     Heuristic estimate from wind, swell, chop@(isToday ? ", current, tide" : ""), moon and rain — not a guarantee of conditions.
+    </p>
+</div>
+
+        <div class="forecast">
+            <p class="section-label" style="color:var(--sea-mid);">Daily forecast</p>
+            <div class="day-pills">
+                @for (int i = 0; i < _weather.Daily.Time.Count; i++)
+                {
+                    var idx = i;
+                    var date = DateTime.Parse(_weather.Daily.Time[idx]);
+                    <button class="day-pill @(idx == _selectedDay ? "active" : "")" @onclick="() => _selectedDay = idx">
+                        <span class="day-pill__day">@date.ToString("ddd")</span>
+                        <WeatherIcon Code="_weather.Daily.WeatherCode[idx]" PrecipitationMm="_weather.Daily.PrecipitationSum[idx]" Size="20" />
+                        <span class="day-pill__temp">@ReadingDisplay.Number(_weather.Daily.TempMax[idx], "0")°</span>
+                    </button>
+                }
+            </div>
+
+
+
+
+            <div class="day-detail">
+                <p class="day-detail__title">@selDate.ToString("dddd, d MMM")</p>
+                <div style="display:flex; align-items:center; gap:8px; margin:-6px 0 14px;">
+                    <WeatherIcon Code="_weather.Daily.WeatherCode[_selectedDay]" PrecipitationMm="_weather.Daily.PrecipitationSum[_selectedDay]" Size="28" />
+                    <span style="color:var(--text-muted); font-size:0.9rem;">
+                        @WeatherCodeHelper.GetLabel(_weather.Daily.WeatherCode[_selectedDay]) · @ReadingDisplay.Number(_weather.Daily.PrecipitationProbabilityMax[_selectedDay], "0")% rain
+                    </span>
+                </div>
+                <div class="detail-grid">
+                    <div class="detail-item">
+                        <div class="detail-item__label">Temp</div>
+                        <div class="detail-item__value">
+                             @ReadingDisplay.Number(_weather.Daily.TempMin[_selectedDay])° / @ReadingDisplay.Number(_weather.Daily.TempMax[_selectedDay])°
+                        </div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-item__label">
+                            Wind @WindArrow(_weather.Daily.WindDirectionDominant[_selectedDay])</div>
+                        <div class="detail-item__value">@DirectionToCompass(_weather.Daily.WindDirectionDominant[_selectedDay]) @ReadingDisplay.Number(_weather.Daily.WindSpeedMax[_selectedDay]) (@ReadingDisplay.Number(_weather.Daily.WindGustsMax[_selectedDay])) kn </div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-item__label">Precip.</div>
+                        <div class="detail-item__value">@ReadingDisplay.Number(_weather.Daily.PrecipitationSum[_selectedDay]) mm</div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-item__label">Sunrise / Sunset</div>
+                        <div class="detail-item__value"
+                             style="font-size:0.95rem;">@FormatTime(_weather.Daily.Sunrise[_selectedDay]) · @FormatTime(_weather.Daily.Sunset[_selectedDay])</div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-item__label">Water temp</div>
+                        <div class="detail-item__value">
+                            @(_waterTempByDay.TryGetValue(selDate.Date, out var wt) ? $"{wt:0.0}°" : "—")
+                        </div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-item__label">Moon</div>
+                        <div class="detail-item__value" style="font-size:0.95rem; display:flex; align-items:center; gap:6px;">
+                            <MoonIcon Phase="selMoon" Size="18" />
+                            @MoonPhaseCalculator.GetName(selMoon)
+                        </div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-item__label">Swell</div>
+                        <div class="detail-item__value" style="font-size:1rem;">
+                            @ReadingDisplay.Number(marineDay >= 0 ? _marine!.Daily.SwellHeightMax[marineDay] : null, "0.0")m · @ReadingDisplay.Number(marineDay >= 0 ? _marine!.Daily.SwellPeriodMax[marineDay] : null, "0")s
+                            @DirectionToCompass((marineDay >= 0 ? _marine!.Daily.SwellDirectionDominant[marineDay] : null))
+                        </div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-item__label">Wind waves</div>
+                        <div class="detail-item__value" style="font-size:1rem;">
+                            @ReadingDisplay.Number(marineDay >= 0 ? _marine!.Daily.WindWaveHeightMax[marineDay] : null, "0.0")m · @ReadingDisplay.Number(marineDay >= 0 ? _marine!.Daily.WindWavePeriodMax[marineDay] : null, "0")s
+                            @DirectionToCompass((marineDay >= 0 ? _marine!.Daily.WindWaveDirectionDominant[marineDay] : null))
+                        </div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-item__label">UV index</div>
+                        <div class="detail-item__value" style="display:flex; align-items:center; gap:6px;">
+                            <span style="width:10px; height:10px; border-radius:50%; background:@UvIndexHelper.GetColorVar(_weather.Daily.UvIndexMax[_selectedDay]); display:inline-block;"></span>
+                            @ReadingDisplay.Number(_weather.Daily.UvIndexMax[_selectedDay], "0") · @UvIndexHelper.GetLabel(_weather.Daily.UvIndexMax[_selectedDay])
+                        </div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-item__label">Air visibility</div>
+                        <div class="detail-item__value" style="font-size:1rem;">
+                            @(_visibilityByDay.TryGetValue(selDate.Date, out var vis) ? $"{vis:0.0}km · {VisibilityHelper.GetLabel(vis)}" : "—")
+                        </div>
+                    </div>
+
+                </div>
+
+                <HourlyForecast @key="selDate" Day="selDate" Weather="_weather" Marine="_marine"
+                    WeatherUpdatedAt="UpdatedFor(_weatherResult, selDate)" MarineUpdatedAt="UpdatedFor(_marineResult, selDate)"
+                    WeatherIsStale="StaleFor(_weatherResult, selDate)" MarineIsStale="StaleFor(_marineResult, selDate)" />
+
+                @if (_tidesByDay.TryGetValue(selDate.Date, out var selTides))
+                {
+                    @* <div class="detail-tides"> *@
+                    @*     @foreach (var t in selTides) *@
+                    @*     { *@
+                    @*         <span class="tide-tag @(t.IsHigh ? "high" : "")"> *@
+                    @*             @(t.IsHigh ? "High" : "Low") @t.Time.ToString("HH:mm") · @t.Height.ToString("0.0")m *@
+                    @*         </span> *@
+                    @*     } *@
+                    @* </div>  *@
+                    <div class="wave-divider">
+                        <svg viewBox="0 0 400 40" preserveAspectRatio="none">
+                            <path d="M0,20 C100,45 300,-5 400,20 L400,40 L0,40 Z" fill="var(--sea-deep)"/>
+                        </svg>
+                    </div>
+                    <div class="ocean-card">
+                        <TideChart Tides="selTides"/>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    <div class="data-status" role="status" aria-live="polite">
+        @if (_loading) { <p>Loading conditions for @Locations[_selectedLocation].Name…</p> }
+        @if (_tidesLoading) { <p>Loading tides…</p> }
+        @foreach (var status in SourceStatuses()) { <p>@status</p> }
+        <p>Today and tomorrow: cached for 3 hours. Seven-day forecast: fetched once a day. Browsing hours uses saved data.</p>
+        @if (!_loading && !_tidesLoading)
+        {
+            <button class="loc-pill" @onclick="RefreshAsync">Refresh conditions</button>
+        }
+    </div>
+</div>
+
+@code {
+
+    private List<Location> Locations = LocationPreferences.CreateDefaults();
+    private bool _locationsReady;
+    private bool _savingLocation;
+    private int? _editingLocation;
+    private string? _locationMessage;
+
+    private int _selectedLocation = 0;
+
+    private WeatherResponse? _weather;
+    private MarineResponse? _marine;
+    private Dictionary<DateTime, List<TideEvent>> _tidesByDay = new();
+    private Dictionary<DateTime, double> _waterTempByDay = new();
+    private Dictionary<DateTime, double> _visibilityByDay = new();
+    private double _currentMoonPhase;
+    private int _selectedDay = 0;
+
+
+
+    private bool _loading;
+    private bool _tidesLoading;
+    private bool _disposed;
+    private long _loadVersion;
+    private CancellationTokenSource? _loadCancellation;
+    private readonly CancellationTokenSource _lifetime = new();
+    private ApiResult<WeatherResponse> _weatherResult = new(null);
+    private ApiResult<MarineResponse> _marineResult = new(null);
+    private ApiResult<List<TideEvent>> _tideResult = new(null);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _currentMoonPhase = MoonPhaseCalculator.GetPhase(DateTime.UtcNow);
+        try
+        {
+            var settings = await LocationSettings.LoadAsync(_lifetime.Token);
+            if (_disposed) return;
+            Locations = settings.Locations;
+            _locationMessage = settings.Message;
+            _locationsReady = true;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return; }
+        await Task.WhenAll(LoadTidesAsync(), LoadLocationDataAsync(_selectedLocation));
+    }
+
+    private async Task LoadTidesAsync()
+    {
+        if (_tidesLoading) return;
+        _tidesLoading = true;
+        try
+        {
+            var result = await WeatherService.GetFunchalTidesAsync(_lifetime.Token);
+            if (_disposed) return;
+            _tideResult = result;
+            _tidesByDay = (result.Data ?? new())
+                .GroupBy(t => t.Time.Date).ToDictionary(g => g.Key, g => g.OrderBy(t => t.Time).ToList());
+            StateHasChanged();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        finally
+        {
+            _tidesLoading = false;
+            if (!_disposed) StateHasChanged();
+        }
+    }
+
+    private async Task SelectLocation(int index)
+    {
+        _editingLocation = null;
+        _selectedLocation = index;
+        await LoadLocationDataAsync(index);
+    }
+
+    private static string CoordinateText(Location location) =>
+        FormattableString.Invariant($"{location.Latitude:0.######}, {location.Longitude:0.######}");
+
+    private static Location DefaultFor(string id) => LocationPreferences.CreateDefaults().Single(l => l.Id == id);
+    private void OpenLocationEditor() => _editingLocation = _selectedLocation;
+    private void CloseLocationEditor() => _editingLocation = null;
+
+    private Task SaveLocationAsync(Location location) => ApplyLocationChangeAsync(location.Id,
+        () => LocationSettings.SaveAsync(location, _lifetime.Token));
+
+    private Task ResetLocationAsync(string id) => ApplyLocationChangeAsync(id,
+        () => LocationSettings.ResetAsync(id, _lifetime.Token));
+
+    private async Task ApplyLocationChangeAsync(string id, Func<Task<LocationSettingsResult>> change)
+    {
+        if (_savingLocation) return;
+        _savingLocation = true;
+        var index = Locations.FindIndex(l => l.Id == id);
+        if (index < 0) { _savingLocation = false; return; }
+        var before = Locations[index];
+        try
+        {
+            var settings = await change();
+            if (_disposed) return;
+            Locations = settings.Locations;
+            _locationMessage = settings.Message;
+            if (_editingLocation == index) _editingLocation = null;
+            var after = Locations[index];
+            if (_selectedLocation == index && (before.Latitude != after.Latitude || before.Longitude != after.Longitude))
+                await LoadLocationDataAsync(index);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        finally { _savingLocation = false; }
+    }
+
+    private Task RefreshAsync() => Task.WhenAll(LoadTidesAsync(), LoadLocationDataAsync(_selectedLocation));
+
+    private async Task LoadLocationDataAsync(int index)
+    {
+        _loadCancellation?.Cancel();
+        var version = ++_loadVersion;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _loadCancellation = cancellation;
+        _loading = true;
+        _weather = null;
+        _marine = null;
+        _weatherResult = new(null);
+        _marineResult = new(null);
+        _waterTempByDay.Clear();
+        _visibilityByDay.Clear();
+        _selectedDay = 0;
+        var loc = Locations[index];
+        try
+        {
+            await Task.WhenAll(LoadWeather(), LoadMarine());
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        finally
+        {
+            if (version == _loadVersion && !_disposed)
+            {
+                _loading = false;
+                _loadCancellation = null;
+            }
+        }
+
+        async Task LoadWeather()
+        {
+            var result = await WeatherService.GetWeatherAsync(loc.Latitude, loc.Longitude, cancellation.Token);
+            if (version != _loadVersion || cancellation.IsCancellationRequested || _disposed) return;
+            _weatherResult = result;
+            _weather = result.Data;
+            if (_weather is not null) _visibilityByDay = WeatherService.ComputeDailyVisibility(_weather);
+            StateHasChanged();
+        }
+        async Task LoadMarine()
+        {
+            var result = await WeatherService.GetMarineAsync(loc.Latitude, loc.Longitude, cancellation.Token);
+            if (version != _loadVersion || cancellation.IsCancellationRequested || _disposed) return;
+            _marineResult = result;
+            _marine = result.Data;
+            if (_marine is not null) _waterTempByDay = WeatherService.ComputeDailyWaterTemps(_marine);
+            StateHasChanged();
+        }
+    }
+
+    private IEnumerable<string> SourceStatuses()
+    {
+        return new[] { Status("Weather", _weatherResult), Status("Ocean", _marineResult), Status("Tides", _tideResult) }
+            .Where(s => s is not null).Select(s => s!);
+    }
+
+    private static bool NearDay(DateTime day) => day.Date < MadeiraTime.Now.Date.AddDays(2);
+    private static bool StaleFor<T>(ApiResult<T> result, DateTime day) where T : class =>
+        NearDay(day) ? result.IsStale : result.ForecastIsStale;
+    private static DateTimeOffset? UpdatedFor<T>(ApiResult<T> result, DateTime day) where T : class =>
+        NearDay(day) ? result.UpdatedAt : result.ForecastUpdatedAt;
+
+    private static string? Status<T>(string name, ApiResult<T> result) where T : class
+    {
+        if (result.Message is null && !result.UpdatedAt.HasValue) return null;
+        var latest = result.UpdatedAt.HasValue
+            ? $"{name}{(result.IsStale ? " (saved data)" : "")}: fetched {MadeiraTime.FromUtc(result.UpdatedAt.Value):d MMM HH:mm} (Madeira time)." : name;
+        var week = result.ForecastUpdatedAt.HasValue
+            ? $" Seven-day forecast{(result.ForecastIsStale ? " (saved data)" : "")}: {MadeiraTime.FromUtc(result.ForecastUpdatedAt.Value):d MMM HH:mm}." : "";
+        return $"{latest}{week} {result.Message}".Trim();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _lifetime.Cancel();
+        _loadCancellation?.Cancel();
+        _lifetime.Dispose();
+    }
+
+    private string FormatTime(string isoTime) =>
+        DateTime.TryParse(isoTime, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt) ? dt.ToString("HH:mm") : "—";
+
+    private static MarkupString WindArrow(double? direction) => ConditionIcons.WindArrow(direction);
+    private static string DirectionToCompass(double? direction) => ReadingDisplay.Compass(direction);
+}

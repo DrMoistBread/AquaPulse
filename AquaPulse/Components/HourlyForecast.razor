@@ -1,0 +1,100 @@
+<section class="hourly-forecast" aria-labelledby="hourly-heading">
+    <h2 id="hourly-heading">Hourly conditions</h2>
+    <p class="hourly-intro">@Day.ToString("dddd, d MMM") · Madeira time · Scroll sideways for all 24 hours and down for more readings.</p>
+    <p class="hourly-freshness">
+        @Freshness("Weather", WeatherUpdatedAt, WeatherIsStale) · @Freshness("Ocean", MarineUpdatedAt, MarineIsStale)
+    </p>
+    @if (!HasReadings)
+    {
+        <p class="hourly-empty">Hourly readings are unavailable for this day. Missing values are shown as —.</p>
+    }
+    <div class="hourly-scroll" tabindex="0" role="region" aria-label="Scrollable hourly weather and ocean forecast">
+        <table class="hourly-table">
+            <caption class="visually-hidden">Hourly Open-Meteo weather and marine conditions for @Day.ToString("d MMMM")</caption>
+            <thead>
+                <tr>
+                    <th scope="col" class="hourly-label">Conditions</th>
+                    @foreach (var hour in _hours)
+                    {
+                        <th scope="col" class="@(IsCurrentHour(hour.Time) ? "hourly-now" : "")">
+                            @hour.Time.ToString("HH:mm")
+                            @if (IsCurrentHour(hour.Time)) { <span class="hourly-now-label">Now</span> }
+                        </th>
+                    }
+                </tr>
+            </thead>
+            <tbody>
+                <tr class="hourly-group"><th scope="row" class="hourly-label">Weather</th><td colspan="24"></td></tr>
+                <tr>
+                    <th scope="row" class="hourly-label">Sky</th>
+                    @foreach (var hour in _hours)
+                    {
+                        <td title="@WeatherCodeHelper.GetLabel(hour.WeatherCode)">
+                            <WeatherIcon Code="hour.WeatherCode" PrecipitationMm="hour.Precipitation" Size="24" />
+                            <span class="hourly-sky">@WeatherCodeHelper.GetLabel(hour.WeatherCode)</span>
+                        </td>
+                    }
+                </tr>
+                @foreach (var row in WeatherRows)
+                {
+                    <tr>
+                        <th scope="row" class="hourly-label">@row.Label <span>@row.Unit</span></th>
+                        @foreach (var hour in _hours) { <td>@row.Value(hour)</td> }
+                    </tr>
+                }
+                <tr class="hourly-group"><th scope="row" class="hourly-label">Ocean</th><td colspan="24"></td></tr>
+                @foreach (var row in MarineRows)
+                {
+                    <tr>
+                        <th scope="row" class="hourly-label">@row.Label <span>@row.Unit</span></th>
+                        @foreach (var hour in _hours) { <td>@row.Value(hour)</td> }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@code {
+    [Parameter] public DateTime Day { get; set; }
+    [Parameter] public WeatherResponse? Weather { get; set; }
+    [Parameter] public MarineResponse? Marine { get; set; }
+    [Parameter] public DateTimeOffset? WeatherUpdatedAt { get; set; }
+    [Parameter] public DateTimeOffset? MarineUpdatedAt { get; set; }
+    [Parameter] public bool WeatherIsStale { get; set; }
+    [Parameter] public bool MarineIsStale { get; set; }
+
+    private List<HourlyReading> _hours = new();
+    protected override void OnParametersSet() => _hours = HourlyForecastData.ForDay(Day, Weather, Marine);
+    private bool HasReadings => _hours.Any(h => h.Temperature.HasValue || h.WindSpeed.HasValue || h.SwellHeight.HasValue || h.WaterTemperature.HasValue);
+    private static bool IsCurrentHour(DateTime hour) => hour.Date == MadeiraTime.Now.Date && hour.Hour == MadeiraTime.Now.Hour;
+    private static string Freshness(string name, DateTimeOffset? updatedAt, bool stale) => updatedAt.HasValue
+        ? $"{name}: {(stale ? "saved forecast, " : "")}fetched {MadeiraTime.FromUtc(updatedAt.Value):d MMM HH:mm}"
+        : $"{name}: unavailable";
+
+    private record Metric(string Label, string Unit, Func<HourlyReading, string> Value);
+    private static string N(double? value, string format = "0.0") => ReadingDisplay.Number(value, format);
+    private static readonly Metric[] WeatherRows =
+    {
+        new("Temperature", "°C", h => N(h.Temperature)),
+        new("Wind", "kn", h => N(h.WindSpeed)),
+        new("Gusts", "kn", h => N(h.WindGusts)),
+        new("Wind from", "", h => ReadingDisplay.Compass(h.WindDirection)),
+        new("Rain", "mm", h => N(h.Precipitation)),
+        new("Rain chance", "%", h => N(h.RainChance, "0")),
+        new("UV index", "", h => N(h.Uv, "0.0")),
+        new("Air visibility", "km", h => N(h.AirVisibilityKm)),
+    };
+    private static readonly Metric[] MarineRows =
+    {
+        new("Water temp", "°C", h => N(h.WaterTemperature)),
+        new("Swell", "m", h => N(h.SwellHeight)),
+        new("Swell period", "s", h => N(h.SwellPeriod)),
+        new("Swell from", "", h => ReadingDisplay.Compass(h.SwellDirection)),
+        new("Wind waves", "m", h => N(h.WindWaveHeight)),
+        new("Wave period", "s", h => N(h.WindWavePeriod)),
+        new("Waves from", "", h => ReadingDisplay.Compass(h.WindWaveDirection)),
+        new("Current", "kn", h => N(h.CurrentKnots)),
+        new("Current direction", "", h => ReadingDisplay.Compass(h.CurrentDirection)),
+    };
+}

@@ -1,0 +1,112 @@
+@using System.Text
+
+<div class="tide-chart">
+    @if (Tides is null || Tides.Count < 2)
+    {
+        <p style="color:var(--seafoam); font-size:0.85rem;"><em>Not enough tide data to plot.</em></p>
+    }
+    else
+    {
+        @BuildChart()
+    }
+</div>
+
+@code {
+    [Parameter] public List<TideEvent> Tides { get; set; } = new();
+
+    private const int Width = 340;
+    private const int Height = 160;
+    private const int PadLeft = 8;
+    private const int PadRight = 8;
+    private const int PadTop = 24;
+    private const int PadBottom = 26;
+
+    private List<TideEvent> SortedToday => Tides.OrderBy(t => t.Time).ToList();
+    private double MinHeight => Tides.Min(t => t.Height) - 0.3;
+    private double MaxHeight => Tides.Max(t => t.Height) + 0.3;
+    private double Baseline => Height - PadBottom;
+
+    private double X(double hour) => PadLeft + (hour / 24.0) * (Width - PadLeft - PadRight);
+    private double Y(double height) =>
+        PadTop + (1 - (height - MinHeight) / (MaxHeight - MinHeight)) * (Height - PadTop - PadBottom);
+
+    private MarkupString BuildChart()
+    {
+        var curvePoints = GetCurvePoints();
+        var linePath = ToLinePath(curvePoints);
+        var areaPath = ToAreaPath(curvePoints);
+
+        var sb = new StringBuilder();
+        sb.Append($@"<svg viewBox=""0 0 {Width} {Height}"" width=""100%"" style=""max-width:{Width}px;"">");
+        sb.Append(@"<defs><linearGradient id=""tideFill"" x1=""0"" y1=""0"" x2=""0"" y2=""1"">
+            <stop offset=""0%"" stop-color=""var(--seafoam)"" stop-opacity=""0.55"" />
+            <stop offset=""100%"" stop-color=""var(--seafoam)"" stop-opacity=""0"" />
+        </linearGradient></defs>");
+
+        foreach (var hour in new[] { 0, 6, 12, 18, 24 })
+        {
+            var x = X(hour).ToString("F1");
+            sb.Append($@"<line x1=""{x}"" y1=""{PadTop}"" x2=""{x}"" y2=""{Baseline:F1}"" stroke=""rgba(255,255,255,0.12)"" stroke-width=""1"" />");
+            sb.Append($@"<text x=""{x}"" y=""{Height - 8}"" font-family=""'Space Mono',monospace"" font-size=""9"" text-anchor=""middle"" fill=""var(--seafoam)"" opacity=""0.7"">{hour}h</text>");
+        }
+
+        sb.Append($@"<path d=""{areaPath}"" fill=""url(#tideFill)"" />");
+        sb.Append($@"<path d=""{linePath}"" fill=""none"" stroke=""var(--low-tide)"" stroke-width=""2.5"" stroke-linecap=""round"" />");
+
+        foreach (var t in SortedToday)
+        {
+            var hourOfDay = t.Time.TimeOfDay.TotalHours;
+            var x = X(hourOfDay).ToString("F1");
+            var y = Y(t.Height).ToString("F1");
+            var color = t.IsHigh ? "var(--coral)" : "var(--seafoam)";
+
+            sb.Append($@"<circle cx=""{x}"" cy=""{y}"" r=""4"" fill=""{color}"" stroke=""var(--sea-deep)"" stroke-width=""1.5"" />");
+            sb.Append($@"<text x=""{x}"" y=""{(Y(t.Height) - 10):F1}"" font-family=""'Space Mono',monospace"" font-size=""9"" text-anchor=""middle"" fill=""white"">{t.Time:HH:mm}</text>");
+        }
+
+        sb.Append("</svg>");
+        return new MarkupString(sb.ToString());
+    }
+
+    private List<(double x, double y)> GetCurvePoints()
+    {
+        var sorted = SortedToday;
+        var points = new List<(double x, double y)>();
+
+        for (int i = 0; i < sorted.Count - 1; i++)
+        {
+            var t0 = sorted[i];
+            var t1 = sorted[i + 1];
+            var totalMinutes = (t1.Time - t0.Time).TotalMinutes;
+            if (totalMinutes <= 0) continue;
+
+            for (double m = 0; m <= totalMinutes; m += 10)
+            {
+                var phase = m / totalMinutes;
+                var h = t0.Height + (t1.Height - t0.Height) * (1 - Math.Cos(phase * Math.PI)) / 2;
+                var hourOfDay = t0.Time.AddMinutes(m).TimeOfDay.TotalHours;
+                points.Add((X(hourOfDay), Y(h)));
+            }
+        }
+        return points;
+    }
+
+    private string ToLinePath(List<(double x, double y)> points)
+    {
+        if (points.Count == 0) return "";
+        var sb = new StringBuilder();
+        sb.Append($"M {points[0].x:F1} {points[0].y:F1} ");
+        foreach (var p in points.Skip(1)) sb.Append($"L {p.x:F1} {p.y:F1} ");
+        return sb.ToString();
+    }
+
+    private string ToAreaPath(List<(double x, double y)> points)
+    {
+        if (points.Count == 0) return "";
+        var sb = new StringBuilder();
+        sb.Append($"M {points[0].x:F1} {Baseline:F1} ");
+        foreach (var p in points) sb.Append($"L {p.x:F1} {p.y:F1} ");
+        sb.Append($"L {points[^1].x:F1} {Baseline:F1} Z");
+        return sb.ToString();
+    }
+}

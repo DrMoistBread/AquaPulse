@@ -1,0 +1,114 @@
+@using WeatherApp.Services
+
+<div style="display:inline-flex; vertical-align:middle;">
+    @Render()
+</div>
+
+@code {
+    [Parameter] public int? Code { get; set; }
+    [Parameter] public double? PrecipitationMm { get; set; } = 0;
+    [Parameter] public int Size { get; set; } = 32;
+
+    private const string CloudPath = "M19 18H6a4 4 0 1 1 .9-7.9A5.5 5.5 0 0 1 17.5 9a4.5 4.5 0 0 1 1.5 9z";
+
+    private enum RainTier { Light, Moderate, Heavy }
+
+    private RainTier GetRainTier(double mm)
+    {
+        if (mm < 2.0) return RainTier.Light;
+        if (mm < 10.0) return RainTier.Moderate;
+        return RainTier.Heavy;
+    }
+
+    private MarkupString Render()
+    {
+        if (Code is null) return new MarkupString("<span aria-label=\"Unavailable\">—</span>");
+        var type = WeatherCodeHelper.GetIconType(Code);
+        var inner = type switch
+        {
+            WeatherIconType.Clear => Sun(12, 12, 5, true),
+            WeatherIconType.PartlyCloudy => Sun(8, 8, 3.5, false) + $@"<path d=""{CloudPath}"" fill=""var(--seafoam)"" stroke=""var(--sea-deep)"" stroke-width=""0.5"" transform=""translate(1,2) scale(0.95)"" />",
+            WeatherIconType.Cloudy => $@"<path d=""{CloudPath}"" fill=""white"" stroke=""var(--sea-mid)"" stroke-width=""1"" />",
+            WeatherIconType.Fog => $@"<path d=""{CloudPath}"" fill=""var(--sea-mid)"" opacity=""0.6"" />" + Lines(4, 19, "var(--sea-mid)", 0.6),
+            WeatherIconType.Drizzle => $@"<path d=""{CloudPath}"" fill=""var(--sea-mid)"" />" + Drops(RainTier.Light, "var(--low-tide)"),
+            WeatherIconType.Rain => $@"<path d=""{CloudPath}"" fill=""var(--sea-mid)"" />" + Drops(GetRainTier(PrecipitationMm ?? 0), "var(--low-tide)"),
+            WeatherIconType.Snow => $@"<path d=""{CloudPath}"" fill=""var(--seafoam)"" />" + Dots(3, 19, "var(--sea-mid)"),
+            WeatherIconType.Thunderstorm => $@"<path d=""{CloudPath}"" fill=""var(--sea-deep)"" />" + @"<path d=""M12 16 L10 21 H13 L11 24"" stroke=""var(--coral)"" stroke-width=""1.5"" fill=""none"" stroke-linecap=""round"" stroke-linejoin=""round"" />",
+            _ => $@"<path d=""{CloudPath}"" fill=""var(--sea-mid)"" />"
+        };
+
+        var svg = $@"<svg width=""{Size}"" height=""{Size}"" viewBox=""0 0 24 24"">{inner}</svg>";
+        return new MarkupString(svg);
+    }
+
+    private string Sun(double cx, double cy, double r, bool withRays)
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.Append($@"<circle cx=""{cx}"" cy=""{cy}"" r=""{r}"" fill=""var(--coral)"" />");
+        if (withRays)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                var angle = i * Math.PI / 4;
+                var x1 = cx + Math.Cos(angle) * (r + 2);
+                var y1 = cy + Math.Sin(angle) * (r + 2);
+                var x2 = cx + Math.Cos(angle) * (r + 5);
+                var y2 = cy + Math.Sin(angle) * (r + 5);
+                sb.Append($@"<line x1=""{x1:F1}"" y1=""{y1:F1}"" x2=""{x2:F1}"" y2=""{y2:F1}"" stroke=""var(--coral)"" stroke-width=""1.8"" stroke-linecap=""round"" />");
+            }
+        }
+        return sb.ToString();
+    }
+
+    private string Lines(int count, double startY, string color, double opacity)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < count; i++)
+        {
+            var y = startY + i * 2;
+            var x1 = 5 + (i % 2 == 0 ? 0 : 2);
+            sb.Append($@"<line x1=""{x1}"" y1=""{y}"" x2=""{x1 + 12}"" y2=""{y}"" stroke=""{color}"" stroke-width=""1.3"" opacity=""{opacity}"" stroke-linecap=""round"" />");
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Drop count, thickness, and length scale with rain intensity.</summary>
+    private string Drops(RainTier tier, string color)
+    {
+        var (count, width, length) = tier switch
+        {
+            RainTier.Light => (1, 1.4, 3.0),
+            RainTier.Moderate => (2, 1.8, 4.5),
+            RainTier.Heavy => (3, 2.3, 6.0),
+            _ => (1, 1.4, 3.0)
+        };
+
+        var allX = new[] { 8.0, 12.0, 16.0 };
+        var xs = allX.Skip(allX.Length - count == 1 ? 1 : 0).Take(count).ToArray();
+        // For a single drop, center it under the cloud instead of using the leftmost slot
+        if (count == 1) xs = new[] { 12.0 };
+        else if (count == 2) xs = new[] { 9.0, 15.0 };
+        else xs = new[] { 8.0, 12.0, 16.0 };
+
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < xs.Length; i++)
+        {
+            var x = xs[i];
+            var y = 18 + (i % 2 == 0 ? 0 : 1.2);
+            sb.Append($@"<line x1=""{x}"" y1=""{y}"" x2=""{x - 1}"" y2=""{y + length}"" stroke=""{color}"" stroke-width=""{width}"" stroke-linecap=""round"" />");
+        }
+        return sb.ToString();
+    }
+
+    private string Dots(int count, double startY, string color)
+    {
+        var sb = new System.Text.StringBuilder();
+        var xs = new[] { 8.0, 12.0, 16.0 };
+        for (int i = 0; i < count && i < xs.Length; i++)
+        {
+            var y = startY + (i % 2 == 0 ? 0 : 2);
+            sb.Append($@"<circle cx=""{xs[i]}"" cy=""{y}"" r=""1.1"" fill=""{color}"" />");
+        }
+        return sb.ToString();
+    }
+}

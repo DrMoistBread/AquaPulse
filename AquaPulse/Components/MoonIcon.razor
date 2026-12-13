@@ -1,0 +1,32 @@
+@using WeatherApp.Services
+
+<div style="display:inline-flex; vertical-align:middle;">
+    @Render()
+</div>
+
+@code {
+    [Parameter] public double Phase { get; set; }
+    [Parameter] public int Size { get; set; } = 32;
+
+    private MarkupString Render()
+    {
+        var r = Size / 2.0;
+        var lit = Phase <= 0.5 ? Phase * 2 : (1 - Phase) * 2; // 0..1..0 triangular wave
+        var offset = 2 * r * lit;
+        var shadowX = Phase < 0.5 ? r - offset : r + offset;
+
+        var svg = $@"
+        <svg width=""{Size}"" height=""{Size}"" viewBox=""0 0 {Size} {Size}"">
+            <defs>
+                <clipPath id=""moonClip{Size}{Phase:F2}""><circle cx=""{r}"" cy=""{r}"" r=""{r}"" /></clipPath>
+            </defs>
+            <g clip-path=""url(#moonClip{Size}{Phase:F2})"">
+                <rect x=""0"" y=""0"" width=""{Size}"" height=""{Size}"" fill=""var(--sand)"" />
+                <circle cx=""{shadowX:F1}"" cy=""{r}"" r=""{r}"" fill=""var(--sea-deep)"" />
+            </g>
+            <circle cx=""{r}"" cy=""{r}"" r=""{r - 0.5}"" fill=""none"" stroke=""var(--dusk)"" stroke-width=""1"" opacity=""0.4"" />
+        </svg>";
+
+        return new MarkupString(svg);
+    }
+}
