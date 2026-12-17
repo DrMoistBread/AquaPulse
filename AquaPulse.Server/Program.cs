@@ -11,15 +11,8 @@ builder.Services.AddSingleton(new HttpClient(new HttpClientHandler { AllowAutoRe
     Timeout = TimeSpan.FromSeconds(12)
 });
 builder.Services.AddSingleton<TideGateway>();
-builder.Services.AddSingleton(sp => new AdmissionStore(
-    Path.Combine(builder.Environment.ContentRootPath, "App_Data", "access"),
-    sp.GetRequiredService<TimeProvider>(),
-    builder.Configuration.GetValue("Access:InvitationLifetime", TimeSpan.FromDays(1))));
+builder.RegisterAdmissions();
 var app = builder.Build();
-var issuer = app.Configuration["Access:AdminIssuer"];
-var subject = app.Configuration["Access:AdminSubject"];
-if (issuer is not null || subject is not null)
-    app.Services.GetRequiredService<AdmissionStore>().Bootstrap(new(issuer ?? "", subject ?? ""));
 if (app.Environment.IsDevelopment())
     app.UseWebAssemblyDebugging();
 app.Use(async (context, next) =>
@@ -37,6 +30,7 @@ app.Use(async (context, next) =>
     }
     await next();
 });
+await app.MapAdmissionsAsync();
 app.UseBlazorFrameworkFiles();
 var contentTypes = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
 contentTypes.Mappings[".wasm"] = "application/wasm";

@@ -10,4 +10,9 @@
     <Content Update="appsettings.Local.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
     <Content Remove="App_Data/**" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AquaPulse.Application/AquaPulse.Application.csproj" />
+    <ProjectReference Include="../AquaPulse.Infrastructure/AquaPulse.Infrastructure.csproj" />
+    <PackageReference Include="FastEndpoints" Version="8.3.0" />
+  </ItemGroup>
 </Project>

@@ -1,0 +1,197 @@
+@page "/admin"
+@page "/invite"
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject IJSRuntime Browser
+
+<PageTitle>@(_accepting ? "Convite" : "Acessos") · AquaPulse</PageTitle>
+<section class="access" aria-busy="@_busy">
+    <a href="/">← AquaPulse</a>
+    <h1>@(_accepting ? "Convite para o AquaPulse" : "Gestão de acessos")</h1>
+    <p role="status">@_message</p>
+    @if (_accepting && _csrf != null)
+    {
+        <button disabled="@_busy" @onclick="AcceptAsync">Aceitar convite</button>
+    }
+    else if (_directory is { } directory)
+    {
+        <fieldset disabled="@_busy">
+            <section>
+                <h2>Convidar por email</h2>
+                <form @onsubmit="InviteAsync" @onsubmit:preventDefault>
+                    <input type="email" required maxlength="254" aria-label="Email do destinatário"
+                           placeholder="nome@exemplo.pt" @bind="_email" />
+                    <button>Criar convite</button>
+                </form>
+                @if (_link != null)
+                {
+                    <p>Guarda o link agora. Só está disponível nesta página até à próxima alteração.</p>
+                    <div class="rowline">
+                        <input readonly value="@_link" aria-label="Link do convite" />
+                        <button @onclick="CopyAsync">Copiar link</button>
+                    </div>
+                }
+            </section>
+            <section>
+                <h2>Convites pendentes (@directory.Invitations.Length)</h2>
+                @foreach (var invite in directory.Invitations)
+                {
+                    <div class="rowline" @key="invite.Id">
+                        <div>@invite.Email<small>Expira a @MadeiraTime(invite.Expires) · Madeira</small></div>
+                        <button @onclick="() => ReissueAsync(invite)">Reemitir</button>
+                        <button class="danger" @onclick="() => CancelAsync(invite)">Cancelar</button>
+                    </div>
+                }
+            </section>
+            <section>
+                <h2>Utilizadores (@directory.Accounts.Length)</h2>
+                @foreach (var member in directory.Accounts)
+                {
+                    <div class="rowline" @key="member.Id">
+                        <div>@Label(member)<small>@Status(member.Status)</small></div>
+                        @if (!member.IsAdmin && member.Status != "revoked")
+                        {
+                            <button @onclick="() => ToggleAsync(member)">@(member.Status == "active" ? "Suspender" : "Reativar")</button>
+                            <button class="danger" @onclick="() => RevokeAsync(member)">Revogar</button>
+                        }
+                    </div>
+                }
+            </section>
+        </fieldset>
+    }
+</section>
+
+@code {
+    private sealed record Session(string Csrf);
+    private sealed record Member(Guid Id, string? Email, bool IsAdmin, string Status);
+    private sealed record Invitation(Guid Id, string Email, DateTimeOffset Expires);
+    private sealed record DirectoryData(Member[] Accounts, Invitation[] Invitations);
+    private sealed record Issued(string Token);
+    private DirectoryData? _directory;
+    private string? _csrf;
+    private string? _link;
+    private string _email = "";
+    private string _message = "";
+    private bool _accepting;
+    private bool _busy;
+
+    private static string Label(Member member) => member.IsAdmin ? "Administrador" : member.Email ?? member.Id.ToString();
+    private static string Status(string status) => status switch
+    {
+        "active" => "Ativo",
+        "suspended" => "Suspenso",
+        _ => "Revogado"
+    };
+
+    private static string MadeiraTime(DateTimeOffset expires) =>
+        TimeZoneInfo.ConvertTime(expires, TimeZoneInfo.FindSystemTimeZoneById("Atlantic/Madeira"))
+            .ToString("dd/MM/yyyy HH:mm zzz");
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _accepting = Navigation.ToBaseRelativePath(Navigation.Uri).Split('#', '?')[0] == "invite";
+        _directory = null;
+        _csrf = _link = null;
+        _message = "A verificar o acesso…";
+        try
+        {
+            var path = _accepting ? "invitations/proof" : "session";
+            _csrf = (await Http.GetFromJsonAsync<Session>("api/access/" + path))?.Csrf;
+            if (!_accepting)
+            {
+                await ReloadAsync();
+            }
+            _message = _accepting ? "Usa a conta com o email indicado no convite." : "";
+        }
+        catch (HttpRequestException error)
+        {
+            ShowError(error.StatusCode);
+        }
+    }
+
+    private async Task ReloadAsync() =>
+        _directory = await Http.GetFromJsonAsync<DirectoryData>("api/access/directory");
+
+    private void ShowError(System.Net.HttpStatusCode? code)
+    {
+        if (code is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+        {
+            _directory = null;
+            _csrf = _link = null;
+        }
+        _message = (int?)code switch
+        {
+            401 => "É necessário iniciar sessão para continuar.",
+            403 => "Acesso recusado. Verifica a conta e a validade do convite.",
+            400 => "Verifica os dados introduzidos.",
+            404 or 409 => "A operação já não está disponível. Atualiza a página e confirma os dados.",
+            _ => "Não foi possível confirmar a operação. Atualiza a página antes de tentar novamente."
+        };
+    }
+
+    private Task InviteAsync() => SendAsync("invitations", new { email = _email.Trim() });
+    private Task ReissueAsync(Invitation invite) => SendAsync("invitations",
+        new { invite.Email, previous = invite.Id }, $"Invalidar o link anterior e reemitir o convite para {invite.Email}?");
+    private Task CancelAsync(Invitation invite) => SendAsync("invitations/cancel",
+        new { invite.Id }, $"Cancelar o convite para {invite.Email}?");
+    private Task ToggleAsync(Member member) => member.Status == "active"
+        ? SendAsync("members", new { member.Id, action = "suspend" }, $"Suspender o acesso de {Label(member)}?")
+        : SendAsync("members", new { member.Id, action = "reactivate" }, $"Reativar o acesso de {Label(member)}?");
+    private Task RevokeAsync(Member member) => SendAsync("members", new { member.Id, action = "revoke" },
+        $"Revogar definitivamente o acesso de {Label(member)}? Os dados serão preservados.");
+    private Task AcceptAsync() => SendAsync("invitations/accept",
+        new { token = new Uri(Navigation.Uri).Fragment.TrimStart('#') });
+
+    private async Task SendAsync(string path, object body, string? confirmation = null)
+    {
+        if (_busy || _csrf == null || (confirmation != null && !await Browser.InvokeAsync<bool>("confirm", confirmation)))
+        {
+            return;
+        }
+        _busy = true;
+        _link = null;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "api/access/" + path);
+            request.Headers.Add("X-CSRF-TOKEN", _csrf);
+            request.Content = JsonContent.Create(body);
+            using var response = await Http.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            if (_accepting)
+            {
+                _csrf = null;
+                _message = "Convite aceite.";
+                return;
+            }
+            if (path == "invitations")
+            {
+                var issued = await response.Content.ReadFromJsonAsync<Issued>();
+                _link = Navigation.BaseUri + "invite#" + issued?.Token;
+                _email = "";
+            }
+            await ReloadAsync();
+            _message = "Alteração guardada.";
+        }
+        catch (HttpRequestException error)
+        {
+            ShowError(error.StatusCode);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CopyAsync()
+    {
+        try
+        {
+            await Browser.InvokeVoidAsync("navigator.clipboard.writeText", _link);
+            _message = "Link copiado.";
+        }
+        catch (JSException)
+        {
+            _message = "Seleciona o link e copia-o manualmente.";
+        }
+    }
+}

@@ -73,6 +73,41 @@ O backend deve aceitar apenas operações AquaPulse previstas, validar entradas 
 
 ### RF-AUT-01 — Gerir admissão e revogação de utilizadores
 
+**Estado: Concluído — 17 de dezembro de 2026.** O administrador aprovou a implementação e a validação faseada na branch `feature/rf-aut-01-user-admission`. A integração na `main` depende do merge manual da PR.
+
+**Validação local em 17 de dezembro de 2026.** Compilação sem erros nem avisos. Passaram os 75 testes da solução. A auditoria NuGet das novas dependências diretas e transitivas não produziu alertas. A publicação Release local excluiu a configuração local, os registos de admissão e a auditoria. No browser, `/admin` e `/invite` sem sessão pediram autenticação. Os estados com acesso foram testados com renderização de componentes e clientes HTTP, sem login real.
+
+- **CA-AUT-01-01.** `AdmissionStoreTests` verifica a inicialização única por configuração e a recusa de atores desconhecidos. `AdmissionApiTests` verifica a recusa de pedidos anónimos, sem proteção CSRF e de operações administrativas por utilizadores comuns.
+- **CA-AUT-01-02.** Testes de email errado e não verificado, expiração às 24 horas, cancelamento, reemissão, concorrência e reutilização. Os novos convites usam o email verificado. Os convites locais anteriores continuam vinculados ao emissor e identificador originais e não aparecem na listagem por email.
+- **CA-AUT-01-03.** Dois clientes HTTP independentes receberam 403 no primeiro pedido protegido após a suspensão. A reativação preserva a conta e não revalida sessões anteriores. Verificados ator, alvo, instante, ausência do código na auditoria e preservação do estado perante falha de escrita. As alterações só afetam os dados de admissão. A validação com observações reais e sessões em dispositivos físicos permanece pendente.
+
+**Integração no RF-AUT-02.** O servidor espera uma identidade autenticada com `iss`, `sub` e `access_version` vinculada à sessão no momento da emissão. A aceitação exige ainda `email` e `email_verified` verdadeiro. A suspensão incrementa a versão. As identidades simuladas existem apenas nos testes. Repetir a validação de desktop e mobile com autenticação real. A restrição local da API mantém-se. O ambiente local indicou que as chaves de Data Protection não têm cifragem em repouso.
+
+**Operação local.** O administrador inicial usa `Access:AdminIssuer` e `Access:AdminSubject`. A validade padrão de `Access:InvitationLifetime` é de 24 horas. O ficheiro `App_Data/access/admissions.json` é a fonte de verdade para estado e auditoria atómicos. O Serilog emite uma cópia em `audit.jsonl` após a gravação. Uma falha nessa emissão pode deixar a cópia incompleta.
+
+**Decisões aprovadas em 17 de dezembro de 2026**
+
+- **D01 — Identidade.** O convidado poderá usar o Google ou criar uma conta com email sem depender de uma conta Google. Ambos os percursos exigem convite.
+- **D02 — Destinatário.** A aceitação exige que o email verificado corresponda ao endereço convidado. No percurso Google, após a aceitação, a conta fica associada ao par `issuer` e `subject` da identidade validada.
+- **D03 — Entrega.** O administrador copia o link do convite e partilha-o manualmente.
+- **D04 — Validade.** Os convites têm validade de 24 horas, configurada no servidor.
+- **D05 — Gestão.** O administrador pode consultar utilizadores e respetivos estados, criar convites, consultar os pendentes, cancelá-los ou reemiti-los, suspender e reativar utilizadores e revogar definitivamente o acesso sem eliminar os dados pessoais existentes.
+- **D06 — Administração.** Neste RF existe apenas um administrador inicial, definido por configuração operacional e sem possibilidade de se suspender a si próprio. A gestão de outros administradores fica para uma fase futura.
+- **D07 — Persistência.** Manter os dados de admissão em JSON no MVP.
+- **D08 — Interface administrativa.** Disponibilizar uma interface simples e responsiva para as operações da D05, com criação de convites por endereço de email, botão para copiar o link e confirmação de ações sensíveis. A consulta do histórico de auditoria, a pesquisa e os filtros ficam fora do MVP.
+- **D09 — Auditoria.** Usar Serilog através de `ILogger<T>` para o registo estruturado em JSON da criação do administrador inicial, criação, cancelamento, reemissão e aceitação de convites, suspensão, reativação e revogação definitiva de acessos. Cada evento identifica a ação, o responsável, o destinatário e o instante UTC. Excluir tokens, códigos de convite, credenciais e dados sensíveis. No MVP não haverá interface de consulta nem eliminação automática de registos.
+- **D10 — Evolução arquitetural incremental.** Criar `AquaPulse.Domain` para entidades e regras de negócio, `AquaPulse.Application` para casos de utilização e contratos e `AquaPulse.Infrastructure` para persistência JSON isolada por contratos, Serilog e integrações externas. Manter `AquaPulse.Server` como API com FastEndpoints nos novos endpoints e configuração de dependências, `AquaPulse` como frontend Blazor WebAssembly e `AquaPulse.Tests` para testes unitários e de integração. Gravar cada alteração de acesso e o respetivo evento de auditoria na mesma operação atómica e emitir o evento através do Serilog. Limitar a migração ao RF-AUT-01 e preservar as restantes funcionalidades.
+
+- **D11 — Validação faseada.** No RF-AUT-01, verificar a admissão em cada pedido protegido. Para o CA-AUT-01-03, aceitar como evidência da invalidação a rejeição do pedido protegido seguinte em cada uma de duas sessões de teste independentes do mesmo utilizador suspenso. No RF-AUT-02, integrar a autenticação real com o Google, implementar a gestão completa das sessões e repetir obrigatoriamente a validação com sessões reais em desktop e mobile.
+
+- **D12 — Email e password.** O convidado pode criar uma conta com email e password, confirmar o endereço por email e recuperar a password por email.
+
+- **D13 — Associação de métodos de autenticação.** Para associar o Google ou definir uma password na conta existente, o utilizador tem de se autenticar primeiro pelo método original. A coincidência de emails verificados não autoriza a associação automática. A associação preserva a mesma conta, permissões e dados.
+
+- **D14 — Divisão de responsabilidades.** O RF-AUT-01 abrange gestão de utilizadores e convites, suspensão e revogação, auditoria com Serilog, interface administrativa e validação com identidades simuladas exclusivamente nos testes. Mantém a persistência de admissão em JSON. A autenticação real e a gestão de sessões pertencem ao RF-AUT-02.
+
+**Decisões adiadas para a análise do RF-AUT-02.** Tecnologia de gestão de credenciais, respetiva persistência e serviço de envio de emails. A escolha de JSON para a admissão não determina o armazenamento de credenciais.
+
 **Progresso em 12 de dezembro de 2026 — parcial:** serviço local de admissão com administrador inicial, convites e suspensão auditada. Quatro testes verificam as regras e a persistência. Faltam a integração com identidades verificadas, as operações administrativas autenticadas e a validação da suspensão em sessões reais. A aplicação continua restrita ao desenvolvimento local.
 
 O administrador deve admitir utilizadores por convite e suspender ou revogar o acesso, sem registo público aberto.
@@ -413,9 +448,9 @@ Estado inicial de planeamento: nenhum requisito novo deste documento foi formalm
 | RF-SEG-01 | Nenhuma | Fundação | Concluído no checkout local |
 | RF-SEG-02 | RF-AUT-03 | Fundação | Bloqueado: RF-AUT-03 |
 | RF-SEG-03 | RF-SEG-02 | Fundação | Bloqueado: RF-SEG-02 |
-| RF-AUT-01 | Nenhuma | Fundação | Em curso |
-| RF-AUT-02 | RF-AUT-01 | Fundação | Bloqueado: RF-AUT-01 |
-| RF-AUT-03 | RF-AUT-01, RF-AUT-02 | Fundação | Bloqueado: RF-AUT-01, RF-AUT-02 |
+| RF-AUT-01 | Nenhuma | Fundação | Concluído |
+| RF-AUT-02 | RF-AUT-01 | Fundação | Pendente |
+| RF-AUT-03 | RF-AUT-01, RF-AUT-02 | Fundação | Bloqueado: RF-AUT-02 |
 | RF-API-01 | RF-SEG-01, RF-SEG-02, RF-SEG-03 | Fundação | Bloqueado: RF-SEG-01, RF-SEG-02, RF-SEG-03 |
 | RF-API-02 | RF-API-01 | Fundação | Bloqueado: RF-API-01 |
 | RF-API-03 | RF-API-02 | Fundação | Bloqueado: RF-API-02 |
