@@ -1,0 +1,30 @@
+.access {
+    max-width: 52rem;
+    margin: 3rem auto;
+    color: var(--sea-deep);
+    overflow-wrap: anywhere;
+}
+h1 { margin-top: 1rem; font-size: clamp(1.7rem, 5vw, 2.6rem); }
+h2 { font-size: 1.15rem; margin-bottom: 1rem; }
+fieldset section {
+    background: white;
+    padding: clamp(1rem, 3vw, 1.75rem);
+    border-radius: var(--radius-md);
+    margin-bottom: 1rem;
+    box-shadow: var(--shadow-soft);
+}
+.rowline, form { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.rowline { border-top: 1px solid var(--sky-deep); padding: .8rem 0; }
+.rowline div, input { flex: 1 1 15rem; min-width: 0; }
+small { display: block; margin-top: .2rem; }
+input, button { padding: .65rem 1rem; border-radius: .8rem; min-height: 44px; }
+input { border: 1px solid var(--sea-mid); }
+button { background: var(--sea-deep); color: white; border: 0; }
+button:hover { background: #226677; }
+.danger { background: #ffebe6; color: #892b1c; }
+.danger:hover { background: var(--coral-soft); }
+button:disabled { opacity: .6; }
+@media (max-width: 38rem) {
+    .rowline div, input { flex-basis: 100%; }
+    button { flex: 1; }
+}
